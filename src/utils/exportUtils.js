@@ -1,0 +1,150 @@
+import {
+  Document,
+  Packer,
+  Paragraph,
+  TextRun,
+  HeadingLevel,
+  AlignmentType,
+  BorderStyle,
+} from 'docx';
+import { saveAs } from 'file-saver';
+
+export function formatTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  return d.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+}
+
+export function formatDateTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  return d.toLocaleString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export async function exportSubmissionsToWord(session, submissions) {
+  if (!submissions || submissions.length === 0) return;
+
+  const children = [
+    new Paragraph({
+      text: session?.title || `Kết quả thảo luận nhóm (${session?.id || ''})`,
+      heading: HeadingLevel.HEADING_1,
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 120 },
+    }),
+    new Paragraph({
+      alignment: AlignmentType.CENTER,
+      spacing: { after: 320 },
+      children: [
+        new TextRun({
+          text: `Mã phiên: ${session?.id || ''}  |  Thời gian xuất: ${formatDateTime(Date.now())}  |  Số nhóm: ${submissions.length}`,
+          color: '475569',
+          size: 20,
+        }),
+      ],
+    }),
+  ];
+
+  submissions.forEach((item, index) => {
+    children.push(
+      new Paragraph({
+        spacing: { before: 240, after: 80 },
+        border: {
+          bottom: { color: 'CBD5E1', space: 4, style: BorderStyle.SINGLE, size: 6 },
+        },
+        children: [
+          new TextRun({
+            text: `${index + 1}. ${item.groupName || 'Nhóm chưa đặt tên'}`,
+            bold: true,
+            size: 28,
+            color: '1E3A8A',
+          }),
+          new TextRun({
+            text: item.updatedAt ? `   (Cập nhật: ${formatDateTime(item.updatedAt)})` : '',
+            size: 18,
+            color: '64748B',
+          }),
+        ],
+      })
+    );
+
+    if (item.taskPrompt) {
+      children.push(
+        new Paragraph({
+          spacing: { before: 80, after: 60 },
+          children: [
+            new TextRun({
+              text: 'Yêu cầu / Câu hỏi thảo luận: ',
+              bold: true,
+              size: 22,
+              color: '334155',
+            }),
+          ],
+        })
+      );
+      item.taskPrompt.split('\n').forEach((line) => {
+        children.push(
+          new Paragraph({
+            spacing: { after: 40 },
+            children: [
+              new TextRun({
+                text: line,
+                italics: true,
+                size: 22,
+                color: '475569',
+              }),
+            ],
+          })
+        );
+      });
+    }
+
+    children.push(
+      new Paragraph({
+        spacing: { before: 100, after: 60 },
+        children: [
+          new TextRun({
+            text: 'Kết quả thảo luận:',
+            bold: true,
+            size: 22,
+            color: '0F172A',
+          }),
+        ],
+      })
+    );
+
+    const contentLines = (item.content || '(Chưa có nội dung)').split('\n');
+    contentLines.forEach((line) => {
+      children.push(
+        new Paragraph({
+          spacing: { after: 60 },
+          children: [
+            new TextRun({
+              text: line,
+              size: 22,
+              color: '0F172A',
+            }),
+          ],
+        })
+      );
+    });
+  });
+
+  const doc = new Document({
+    sections: [
+      {
+        properties: {},
+        children,
+      },
+    ],
+  });
+
+  const blob = await Packer.toBlob(doc);
+  const safeId = (session?.id || 'thao-luan').replace(/[^a-zA-Z0-9_-]/g, '');
+  saveAs(blob, `Ket-qua-thao-luan-${safeId}.docx`);
+}
