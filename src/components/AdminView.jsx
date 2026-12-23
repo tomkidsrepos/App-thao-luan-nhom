@@ -11,7 +11,7 @@ import {
   Trash2,
   Copy,
   Check,
-  SlidersHorizontal,
+  Pencil,
   Users,
   KeyRound,
   CheckSquare,
@@ -27,7 +27,12 @@ import {
   deleteSubmission,
   getAdminPin,
 } from '../services/storageService';
-import { exportSubmissionsToWord, formatTime, formatDateTime } from '../utils/exportUtils';
+import {
+  exportSubmissionsToWord,
+  enrichSubmissionsWithDuplicatePrefix,
+  formatTime,
+  formatDateTime,
+} from '../utils/exportUtils';
 import ProjectorView from './ProjectorView';
 import SessionFormModal from './SessionFormModal';
 import SettingsModal from './SettingsModal';
@@ -94,6 +99,8 @@ export default function AdminView({ onOpenStudentLink }) {
     }
   };
 
+  const enrichedSubmissions = enrichSubmissionsWithDuplicatePrefix(submissions);
+
   const toggleSelect = (id) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
@@ -101,17 +108,17 @@ export default function AdminView({ onOpenStudentLink }) {
   };
 
   const toggleSelectAll = () => {
-    if (selectedIds.length === submissions.length) {
+    if (selectedIds.length === enrichedSubmissions.length) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(submissions.map((s) => s.id));
+      setSelectedIds(enrichedSubmissions.map((s) => s.id));
     }
   };
 
   const targetSubmissions =
     selectedIds.length > 0
-      ? submissions.filter((s) => selectedIds.includes(s.id))
-      : submissions;
+      ? enrichedSubmissions.filter((s) => selectedIds.includes(s.id))
+      : enrichedSubmissions;
 
   const handleCopyLink = async () => {
     if (!studentJoinUrl) return;
@@ -259,10 +266,11 @@ export default function AdminView({ onOpenStudentLink }) {
                     onClick={() =>
                       setSessionModalData({ mode: 'edit', session: currentSession })
                     }
-                    title="Cấu hình nhóm & câu hỏi cài sẵn"
-                    className="p-2 text-slate-600 hover:bg-slate-100 rounded-xl border border-slate-200 cursor-pointer"
+                    title="Chỉnh sửa tên phiên, danh sách nhóm & câu hỏi cài sẵn"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-slate-700 bg-slate-100 hover:bg-slate-200 text-sm font-medium rounded-xl border border-slate-200 transition cursor-pointer"
                   >
-                    <SlidersHorizontal className="w-4 h-4" />
+                    <Pencil className="w-4 h-4" />
+                    Sửa phiên
                   </button>
 
                   <button
@@ -389,7 +397,7 @@ export default function AdminView({ onOpenStudentLink }) {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {submissions.map((item) => {
+            {enrichedSubmissions.map((item) => {
               const isSelected = selectedIds.includes(item.id);
               return (
                 <div
@@ -411,6 +419,11 @@ export default function AdminView({ onOpenStudentLink }) {
                       <span className="font-bold text-slate-900 text-base truncate">
                         {item.groupName}
                       </span>
+                      {item.duplicatePrefix && item.deviceCode && (
+                        <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-50 text-amber-700 border border-amber-200 shrink-0">
+                          TB:{item.deviceCode}
+                        </span>
+                      )}
                     </label>
                     <div className="flex items-center gap-1 shrink-0">
                       <span className="text-xs text-slate-400 mr-1">

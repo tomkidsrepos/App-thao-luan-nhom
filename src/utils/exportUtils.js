@@ -27,6 +27,45 @@ export function formatDateTime(ts) {
   });
 }
 
+/**
+ * Nếu nhiều thiết bị khác nhau cùng chọn 1 tên nhóm giống nhau trong cùng phiên,
+ * tự động thêm tiền tố phụ [#1], [#2]... (xếp ổn định theo thời gian nộp đầu tiên)
+ * để dễ phân biệt trên Admin, máy chiếu và file Word/PDF.
+ */
+export function enrichSubmissionsWithDuplicatePrefix(submissions) {
+  if (!Array.isArray(submissions) || submissions.length === 0) return [];
+
+  const groupsByName = new Map();
+  submissions.forEach((item) => {
+    const key = (item.groupName || '').trim().toLowerCase();
+    if (!groupsByName.has(key)) groupsByName.set(key, []);
+    groupsByName.get(key).push(item);
+  });
+
+  const prefixById = new Map();
+  groupsByName.forEach((items) => {
+    if (items.length > 1) {
+      const sorted = [...items].sort(
+        (a, b) => (a.submittedAt || a.updatedAt || 0) - (b.submittedAt || b.updatedAt || 0)
+      );
+      sorted.forEach((item, idx) => {
+        prefixById.set(item.id, `[#${idx + 1}]`);
+      });
+    }
+  });
+
+  return submissions.map((item) => {
+    const prefix = prefixById.get(item.id);
+    const baseName = item.groupName || 'Nhóm chưa đặt tên';
+    return {
+      ...item,
+      rawGroupName: baseName,
+      groupName: prefix ? `${prefix} ${baseName}` : baseName,
+      duplicatePrefix: prefix || null,
+    };
+  });
+}
+
 export async function exportSubmissionsToWord(session, submissions) {
   if (!submissions || submissions.length === 0) return;
 

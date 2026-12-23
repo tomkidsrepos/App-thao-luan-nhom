@@ -268,8 +268,10 @@ export function subscribeSubmissions(sessionId, callback) {
 export async function submitGroupWork(sessionId, submissionId, data) {
   const id = sessionId.trim().toUpperCase();
   const now = Date.now();
+  const deviceCode = submissionId.replace(/^grp_/, '').slice(0, 4).toUpperCase();
   const payload = {
     id: submissionId,
+    deviceCode,
     groupName: data.groupName.trim(),
     taskPrompt: data.taskPrompt.trim(),
     content: data.content.trim(),
