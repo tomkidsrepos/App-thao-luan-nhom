@@ -66,8 +66,35 @@ export function enrichSubmissionsWithDuplicatePrefix(submissions) {
   });
 }
 
-export async function exportSubmissionsToWord(session, submissions) {
+export function sortSubmissions(submissions, sortBy = 'time_desc') {
+  if (!Array.isArray(submissions)) return [];
+  const list = [...submissions];
+
+  if (sortBy === 'group') {
+    return list.sort((a, b) => {
+      const nameA = (a.rawGroupName || a.groupName || '').trim();
+      const nameB = (b.rawGroupName || b.groupName || '').trim();
+      const cmp = nameA.localeCompare(nameB, 'vi', { numeric: true, sensitivity: 'base' });
+      if (cmp !== 0) return cmp;
+      return (a.submittedAt || a.updatedAt || 0) - (b.submittedAt || b.updatedAt || 0);
+    });
+  }
+
+  if (sortBy === 'time_asc') {
+    return list.sort(
+      (a, b) => (a.submittedAt || a.updatedAt || 0) - (b.submittedAt || b.updatedAt || 0)
+    );
+  }
+
+  // default: time_desc (mới nhất lên đầu)
+  return list.sort(
+    (a, b) => (b.updatedAt || b.submittedAt || 0) - (a.updatedAt || a.submittedAt || 0)
+  );
+}
+
+export async function exportSubmissionsToWord(session, submissions, sortBy = null) {
   if (!submissions || submissions.length === 0) return;
+  const ordered = sortBy ? sortSubmissions(submissions, sortBy) : submissions;
 
   const children = [
     new Paragraph({
@@ -81,7 +108,7 @@ export async function exportSubmissionsToWord(session, submissions) {
       spacing: { after: 320 },
       children: [
         new TextRun({
-          text: `Mã phiên: ${session?.id || ''}  |  Thời gian xuất: ${formatDateTime(Date.now())}  |  Số nhóm: ${submissions.length}`,
+          text: `Mã phiên: ${session?.id || ''}  |  Thời gian xuất: ${formatDateTime(Date.now())}  |  Số nhóm: ${ordered.length}`,
           color: '475569',
           size: 20,
         }),
@@ -89,7 +116,7 @@ export async function exportSubmissionsToWord(session, submissions) {
     }),
   ];
 
-  submissions.forEach((item, index) => {
+  ordered.forEach((item, index) => {
     children.push(
       new Paragraph({
         spacing: { before: 240, after: 80 },

@@ -17,6 +17,9 @@ import {
   CheckSquare,
   Square,
   X,
+  Filter,
+  ArrowUpDown,
+  ChevronDown,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -30,6 +33,7 @@ import {
 import {
   exportSubmissionsToWord,
   enrichSubmissionsWithDuplicatePrefix,
+  sortSubmissions,
   formatTime,
   formatDateTime,
 } from '../utils/exportUtils';
@@ -55,6 +59,9 @@ export default function AdminView({ onOpenStudentLink }) {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [projectorItems, setProjectorItems] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [groupFilter, setGroupFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState('time_desc');
+  const [showWordMenu, setShowWordMenu] = useState(false);
 
   // Lắng nghe danh sách phiên
   useEffect(() => {
@@ -76,6 +83,7 @@ export default function AdminView({ onOpenStudentLink }) {
       return;
     }
     setSelectedIds([]);
+    setGroupFilter('ALL');
     const unsub = subscribeSubmissions(selectedSessionId, (items) => {
       setSubmissions(items);
     });
@@ -101,6 +109,40 @@ export default function AdminView({ onOpenStudentLink }) {
 
   const enrichedSubmissions = enrichSubmissionsWithDuplicatePrefix(submissions);
 
+  // Thống kê danh sách tên nhóm duy nhất để lọc nhanh
+  const groupFilterOptions = (() => {
+    const map = new Map();
+    enrichedSubmissions.forEach((item) => {
+      const label = (item.rawGroupName || 'Nhóm chưa đặt tên').trim();
+      const key = label.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, { key, label, count: 0 });
+      }
+      map.get(key).count += 1;
+    });
+    return Array.from(map.values()).sort((a, b) =>
+      a.label.localeCompare(b.label, 'vi', { numeric: true, sensitivity: 'base' })
+    );
+  })();
+
+  const activeFilterKey =
+    groupFilter === 'ALL' || groupFilterOptions.some((g) => g.key === groupFilter)
+      ? groupFilter
+      : 'ALL';
+
+  const filteredSubmissions =
+    activeFilterKey === 'ALL'
+      ? enrichedSubmissions
+      : enrichedSubmissions.filter(
+          (item) => (item.rawGroupName || '').trim().toLowerCase() === activeFilterKey
+        );
+
+  const visibleSubmissions = sortSubmissions(filteredSubmissions, sortBy);
+
+  const allVisibleSelected =
+    visibleSubmissions.length > 0 &&
+    visibleSubmissions.every((item) => selectedIds.includes(item.id));
+
   const toggleSelect = (id) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
@@ -108,17 +150,21 @@ export default function AdminView({ onOpenStudentLink }) {
   };
 
   const toggleSelectAll = () => {
-    if (selectedIds.length === enrichedSubmissions.length) {
-      setSelectedIds([]);
+    const visibleIds = visibleSubmissions.map((s) => s.id);
+    if (allVisibleSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
     } else {
-      setSelectedIds(enrichedSubmissions.map((s) => s.id));
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
     }
   };
 
   const targetSubmissions =
     selectedIds.length > 0
-      ? enrichedSubmissions.filter((s) => selectedIds.includes(s.id))
-      : enrichedSubmissions;
+      ? sortSubmissions(
+          enrichedSubmissions.filter((s) => selectedIds.includes(s.id)),
+          sortBy
+        )
+      : visibleSubmissions;
 
   const handleCopyLink = async () => {
     if (!studentJoinUrl) return;
@@ -158,9 +204,10 @@ export default function AdminView({ onOpenStudentLink }) {
     setSelectedIds((prev) => prev.filter((id) => id !== item.id));
   };
 
-  const handleExportWord = async () => {
+  const handleExportWord = async (exportSortMode) => {
+    setShowWordMenu(false);
     if (targetSubmissions.length === 0) return;
-    await exportSubmissionsToWord(currentSession, targetSubmissions);
+    await exportSubmissionsToWord(currentSession, targetSubmissions, exportSortMode);
   };
 
   const handleExportPdf = () => {
@@ -321,59 +368,160 @@ export default function AdminView({ onOpenStudentLink }) {
 
         {/* Thanh hành động trình chiếu & xuất file */}
         {currentSession && (
-          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <button
-                onClick={toggleSelectAll}
-                disabled={submissions.length === 0}
-                className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-xl disabled:opacity-40 cursor-pointer"
-              >
-                {selectedIds.length > 0 && selectedIds.length === submissions.length ? (
-                  <CheckSquare className="w-4 h-4 text-blue-600" />
-                ) : (
-                  <Square className="w-4 h-4 text-slate-400" />
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={toggleSelectAll}
+                  disabled={visibleSubmissions.length === 0}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-xl disabled:opacity-40 cursor-pointer"
+                >
+                  {allVisibleSelected ? (
+                    <CheckSquare className="w-4 h-4 text-blue-600" />
+                  ) : (
+                    <Square className="w-4 h-4 text-slate-400" />
+                  )}
+                  {activeFilterKey === 'ALL'
+                    ? `Chọn tất cả (${visibleSubmissions.length})`
+                    : `Chọn nhóm đang lọc (${visibleSubmissions.length})`}
+                </button>
+                {selectedIds.length > 0 && (
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700">
+                    Đang chọn {selectedIds.length} bài
+                    <button
+                      onClick={() => setSelectedIds([])}
+                      title="Bỏ chọn tất cả"
+                      className="hover:text-blue-900 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </span>
                 )}
-                Chọn tất cả ({submissions.length})
-              </button>
-              {selectedIds.length > 0 && (
-                <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700">
-                  Đang chọn {selectedIds.length} nhóm
-                </span>
-              )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => setProjectorItems(targetSubmissions)}
+                  disabled={targetSubmissions.length === 0}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-sm font-semibold rounded-xl transition cursor-pointer"
+                >
+                  <MonitorPlay className="w-4 h-4" />
+                  {selectedIds.length > 1
+                    ? `Chiếu so sánh (${selectedIds.length} bài)`
+                    : selectedIds.length === 1
+                    ? 'Chiếu bài đã chọn'
+                    : `Chiếu tất cả (${visibleSubmissions.length})`}
+                </button>
+
+                <div className="relative">
+                  <button
+                    onClick={() => setShowWordMenu((v) => !v)}
+                    disabled={targetSubmissions.length === 0}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-50 hover:bg-blue-100 disabled:opacity-40 text-blue-700 text-sm font-medium rounded-xl border border-blue-200 transition cursor-pointer"
+                  >
+                    <FileDown className="w-4 h-4" />
+                    Xuất Word
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  </button>
+                  {showWordMenu && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-10"
+                        onClick={() => setShowWordMenu(false)}
+                      />
+                      <div className="absolute right-0 mt-1.5 w-64 bg-white rounded-xl shadow-lg border border-slate-200 py-1.5 z-20">
+                        <div className="px-3 py-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                          Chọn cách sắp xếp file Word
+                        </div>
+                        <button
+                          onClick={() => handleExportWord('group')}
+                          className="w-full text-left px-3 py-2 text-sm text-slate-700 hover:bg-blue-50 hover:text-blue-700 cursor-pointer"
+                        >
+                          <div className="font-medium">Theo Tên nhóm</div>
+                          <div className="text-xs text-slate-400">
+                            Dồn các nhóm cùng tên về liền nhau
+                          </div>
+                        </button>
+                        <button
+                          onClick={() => handleExportWord('time_asc')}
+                          className="w-full text-left px-3 py-2 text-sm text-slate-700 hover:bg-blue-50 hover:text-blue-700 cursor-pointer"
+                        >
+                          <div className="font-medium">Theo thứ tự gửi (Sớm → Muộn)</div>
+                          <div className="text-xs text-slate-400">
+                            Giữ nguyên thứ tự nộp bài
+                          </div>
+                        </button>
+                        <button
+                          onClick={() => handleExportWord('time_desc')}
+                          className="w-full text-left px-3 py-2 text-sm text-slate-700 hover:bg-blue-50 hover:text-blue-700 cursor-pointer"
+                        >
+                          <div className="font-medium">Mới nhất lên đầu</div>
+                          <div className="text-xs text-slate-400">
+                            Bài cập nhật gần nhất xếp trước
+                          </div>
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                <button
+                  onClick={handleExportPdf}
+                  disabled={targetSubmissions.length === 0}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-40 text-emerald-700 text-sm font-medium rounded-xl border border-emerald-200 transition cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  Xuất PDF / In
+                </button>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={() => setProjectorItems(targetSubmissions)}
-                disabled={targetSubmissions.length === 0}
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-sm font-semibold rounded-xl transition cursor-pointer"
-              >
-                <MonitorPlay className="w-4 h-4" />
-                {selectedIds.length > 1
-                  ? `Chiếu so sánh (${selectedIds.length} nhóm)`
-                  : selectedIds.length === 1
-                  ? 'Chiếu nhóm đã chọn'
-                  : `Chiếu tất cả (${submissions.length})`}
-              </button>
+            {/* Bộ lọc theo Tên nhóm & Sắp xếp */}
+            {enrichedSubmissions.length > 0 && (
+              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 mr-1">
+                    <Filter className="w-3.5 h-3.5" /> Lọc nhóm:
+                  </span>
+                  <button
+                    onClick={() => setGroupFilter('ALL')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium transition cursor-pointer ${
+                      activeFilterKey === 'ALL'
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    Tất cả ({enrichedSubmissions.length})
+                  </button>
+                  {groupFilterOptions.map((g) => (
+                    <button
+                      key={g.key}
+                      onClick={() => setGroupFilter(g.key)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium transition cursor-pointer ${
+                        activeFilterKey === g.key
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      {g.label} ({g.count})
+                    </button>
+                  ))}
+                </div>
 
-              <button
-                onClick={handleExportWord}
-                disabled={targetSubmissions.length === 0}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-50 hover:bg-blue-100 disabled:opacity-40 text-blue-700 text-sm font-medium rounded-xl border border-blue-200 transition cursor-pointer"
-              >
-                <FileDown className="w-4 h-4" />
-                Xuất Word
-              </button>
-
-              <button
-                onClick={handleExportPdf}
-                disabled={targetSubmissions.length === 0}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-40 text-emerald-700 text-sm font-medium rounded-xl border border-emerald-200 transition cursor-pointer"
-              >
-                <Printer className="w-4 h-4" />
-                Xuất PDF / In
-              </button>
-            </div>
+                <div className="flex items-center gap-1.5">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-slate-400" />
+                  <select
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value)}
+                    className="text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                  >
+                    <option value="time_desc">Sắp xếp: Mới nhất</option>
+                    <option value="time_asc">Sắp xếp: Gửi sớm → muộn</option>
+                    <option value="group">Sắp xếp: Theo Tên nhóm</option>
+                  </select>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -397,7 +545,7 @@ export default function AdminView({ onOpenStudentLink }) {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {enrichedSubmissions.map((item) => {
+            {visibleSubmissions.map((item) => {
               const isSelected = selectedIds.includes(item.id);
               return (
                 <div
