@@ -23,6 +23,10 @@ import {
   Shield,
   LogOut,
   UserCog,
+  ExternalLink,
+  ZoomIn,
+  ZoomOut,
+  MonitorOff,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -32,6 +36,7 @@ import {
   deleteSession,
   deleteSubmission,
   authenticateAccount,
+  updatePresentationState,
 } from '../services/storageService';
 import {
   exportSubmissionsToWord,
@@ -90,6 +95,7 @@ export default function AdminView({
   const [groupFilter, setGroupFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState('time_desc');
   const [showWordMenu, setShowWordMenu] = useState(false);
+  const [projectorTabOpened, setProjectorTabOpened] = useState(false);
 
   const isAdmin = currentUser?.role === 'admin';
 
@@ -270,6 +276,62 @@ export default function AdminView({
   const handleExportPdf = () => {
     if (targetSubmissions.length === 0) return;
     window.print();
+  };
+
+  const presentationState = currentSession?.presentation || {
+    active: false,
+    showQr: false,
+    submissionIds: [],
+    fontScale: 1,
+  };
+
+  const handleOpenProjectorTab = () => {
+    if (!currentSession) return;
+    const url = `${window.location.origin}${window.location.pathname}?mode=projector&session=${currentSession.id}`;
+    window.open(url, `projector_${currentSession.id}`);
+    setProjectorTabOpened(true);
+  };
+
+  const handleProjectItems = async (itemsToShow) => {
+    if (!currentSession || !itemsToShow || itemsToShow.length === 0) return;
+    await updatePresentationState(currentSession.id, {
+      active: true,
+      showQr: false,
+      submissionIds: itemsToShow.map((i) => i.id),
+      fontScale: typeof presentationState.fontScale === 'number' ? presentationState.fontScale : 1,
+    });
+    if (!projectorTabOpened) {
+      setProjectorItems(itemsToShow);
+    }
+  };
+
+  const handleToggleProjectorQr = async () => {
+    if (!currentSession) return;
+    await updatePresentationState(currentSession.id, {
+      ...presentationState,
+      showQr: !presentationState.showQr,
+    });
+  };
+
+  const handleChangeProjectorFont = async (delta) => {
+    if (!currentSession) return;
+    const currentScale =
+      typeof presentationState.fontScale === 'number' ? presentationState.fontScale : 1;
+    const nextScale = Math.max(0, Math.min(3, currentScale + delta));
+    await updatePresentationState(currentSession.id, {
+      ...presentationState,
+      fontScale: nextScale,
+    });
+  };
+
+  const handleStopProjecting = async () => {
+    if (!currentSession) return;
+    await updatePresentationState(currentSession.id, {
+      ...presentationState,
+      active: false,
+      showQr: false,
+      submissionIds: [],
+    });
   };
 
   // Màn hình đăng nhập Giảng viên / Admin
@@ -518,7 +580,16 @@ export default function AdminView({
 
               <div className="flex flex-wrap items-center gap-2">
                 <button
-                  onClick={() => setProjectorItems(targetSubmissions)}
+                  onClick={handleOpenProjectorTab}
+                  title="Mở tab Trình chiếu riêng để kéo sang màn hình máy chiếu"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl transition cursor-pointer"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  Mở tab Máy chiếu
+                </button>
+
+                <button
+                  onClick={() => handleProjectItems(targetSubmissions)}
                   disabled={targetSubmissions.length === 0}
                   className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-sm font-semibold rounded-xl transition cursor-pointer"
                 >
@@ -639,6 +710,60 @@ export default function AdminView({
                 </div>
               </div>
             )}
+            {/* Thanh điều khiển từ xa cho tab Máy chiếu */}
+            {(projectorTabOpened || presentationState.active || presentationState.showQr) && (
+              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-indigo-50/70 -mx-3.5 -mb-3.5 px-3.5 py-2.5 rounded-b-2xl">
+                <div className="flex items-center gap-2 text-xs font-semibold text-indigo-900">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  <span>
+                    Điều khiển Máy chiếu:{' '}
+                    {presentationState.showQr
+                      ? 'Đang chiếu mã QR tham gia'
+                      : presentationState.active
+                      ? `Đang chiếu ${presentationState.submissionIds?.length || 0} nhóm`
+                      : 'Màn hình chờ'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    onClick={handleToggleProjectorQr}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border cursor-pointer ${
+                      presentationState.showQr
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                    }`}
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    {presentationState.showQr ? 'Tắt QR' : 'Chiếu QR'}
+                  </button>
+                  <button
+                    onClick={() => handleChangeProjectorFont(-1)}
+                    disabled={(presentationState.fontScale ?? 1) <= 0}
+                    title="Thu nhỏ chữ bên máy chiếu"
+                    className="p-1.5 bg-white text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => handleChangeProjectorFont(1)}
+                    disabled={(presentationState.fontScale ?? 1) >= 3}
+                    title="Phóng to chữ bên máy chiếu"
+                    className="p-1.5 bg-white text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </button>
+                  {(presentationState.active || presentationState.showQr) && (
+                    <button
+                      onClick={handleStopProjecting}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-medium cursor-pointer"
+                    >
+                      <MonitorOff className="w-3.5 h-3.5" />
+                      Về màn hình chờ
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -695,7 +820,7 @@ export default function AdminView({
                         {formatTime(item.updatedAt)}
                       </span>
                       <button
-                        onClick={() => setProjectorItems([item])}
+                        onClick={() => handleProjectItems([item])}
                         title="Chiếu riêng nhóm này lên máy chiếu"
                         className="p-1.5 text-slate-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"
                       >
@@ -723,6 +848,60 @@ export default function AdminView({
                 </div>
               );
             })}
+            {/* Thanh điều khiển từ xa cho tab Máy chiếu */}
+            {(projectorTabOpened || presentationState.active || presentationState.showQr) && (
+              <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-indigo-50/70 -mx-3.5 -mb-3.5 px-3.5 py-2.5 rounded-b-2xl">
+                <div className="flex items-center gap-2 text-xs font-semibold text-indigo-900">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  <span>
+                    Điều khiển Máy chiếu:{' '}
+                    {presentationState.showQr
+                      ? 'Đang chiếu mã QR tham gia'
+                      : presentationState.active
+                      ? `Đang chiếu ${presentationState.submissionIds?.length || 0} nhóm`
+                      : 'Màn hình chờ'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    onClick={handleToggleProjectorQr}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border cursor-pointer ${
+                      presentationState.showQr
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-100'
+                    }`}
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    {presentationState.showQr ? 'Tắt QR' : 'Chiếu QR'}
+                  </button>
+                  <button
+                    onClick={() => handleChangeProjectorFont(-1)}
+                    disabled={(presentationState.fontScale ?? 1) <= 0}
+                    title="Thu nhỏ chữ bên máy chiếu"
+                    className="p-1.5 bg-white text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => handleChangeProjectorFont(1)}
+                    disabled={(presentationState.fontScale ?? 1) >= 3}
+                    title="Phóng to chữ bên máy chiếu"
+                    className="p-1.5 bg-white text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </button>
+                  {(presentationState.active || presentationState.showQr) && (
+                    <button
+                      onClick={handleStopProjecting}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-medium cursor-pointer"
+                    >
+                      <MonitorOff className="w-3.5 h-3.5" />
+                      Về màn hình chờ
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

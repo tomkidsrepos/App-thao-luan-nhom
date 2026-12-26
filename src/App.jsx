@@ -2,12 +2,15 @@ import React, { useState, useEffect } from 'react';
 import { MessageSquareText, ShieldCheck, Wifi, WifiOff } from 'lucide-react';
 import StudentView from './components/StudentView';
 import AdminView from './components/AdminView';
+import ProjectorPage from './components/ProjectorPage';
 import { isFirebaseConfigured } from './services/firebase';
 
 function getInitialParams() {
   const params = new URLSearchParams(window.location.search);
   const session = params.get('session')?.toUpperCase() || '';
-  const mode = params.get('mode') === 'admin' ? 'admin' : 'student';
+  const modeParam = params.get('mode');
+  const mode =
+    modeParam === 'admin' ? 'admin' : modeParam === 'projector' ? 'projector' : 'student';
   return { session, mode };
 }
 
@@ -19,8 +22,8 @@ export default function App() {
 
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (mode === 'admin') {
-      url.searchParams.set('mode', 'admin');
+    if (mode === 'admin' || mode === 'projector') {
+      url.searchParams.set('mode', mode);
     } else {
       url.searchParams.delete('mode');
     }
@@ -31,6 +34,10 @@ export default function App() {
     }
     window.history.replaceState({}, '', url.toString());
   }, [mode, sessionId]);
+
+  if (mode === 'projector') {
+    return <ProjectorPage sessionId={sessionId} />;
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50">

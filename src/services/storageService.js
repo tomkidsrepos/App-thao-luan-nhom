@@ -222,6 +222,31 @@ export async function createOrUpdateSession(sessionData) {
   return payload;
 }
 
+export async function updatePresentationState(sessionId, presentation) {
+  const id = sessionId.trim().toUpperCase();
+  const payload = {
+    active: Boolean(presentation.active),
+    showQr: Boolean(presentation.showQr),
+    submissionIds: Array.isArray(presentation.submissionIds) ? presentation.submissionIds : [],
+    fontScale: typeof presentation.fontScale === 'number' ? presentation.fontScale : 1,
+    updatedAt: Date.now(),
+  };
+
+  if (isFirebaseConfigured()) {
+    const db = getFirestoreDb();
+    await setDoc(doc(db, 'sessions', id), { presentation: payload }, { merge: true });
+    return payload;
+  }
+
+  const list = readLocalSessions();
+  const idx = list.findIndex((s) => s.id === id);
+  if (idx >= 0) {
+    list[idx] = { ...list[idx], presentation: payload };
+    writeLocalSessions(list);
+  }
+  return payload;
+}
+
 export async function deleteSession(sessionId) {
   const id = sessionId.trim().toUpperCase();
   if (isFirebaseConfigured()) {

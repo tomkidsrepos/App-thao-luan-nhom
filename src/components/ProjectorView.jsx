@@ -20,8 +20,18 @@ const CARD_ACCENTS = [
   'border-t-cyan-600 bg-cyan-50/40',
 ];
 
-export default function ProjectorView({ session, items, onClose }) {
-  const [fontScale, setFontScale] = useState(1); // 0: nhỏ, 1: vừa, 2: lớn, 3: rất lớn
+export default function ProjectorView({
+  session,
+  items,
+  onClose,
+  externalFontScale,
+  hideCloseButton = false,
+}) {
+  const [internalFontScale, setInternalFontScale] = useState(1); // 0: nhỏ, 1: vừa, 2: lớn, 3: rất lớn
+  const fontScale = typeof externalFontScale === 'number' ? externalFontScale : internalFontScale;
+  const setFontScale = (updater) => {
+    setInternalFontScale((prev) => (typeof updater === 'function' ? updater(prev) : updater));
+  };
   const [singleIndex, setSingleIndex] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -29,7 +39,7 @@ export default function ProjectorView({ session, items, onClose }) {
 
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && onClose) {
         if (!document.fullscreenElement) onClose();
       } else if (isSingleMode && items.length > 1) {
         if (e.key === 'ArrowRight') setSingleIndex((i) => (i + 1) % items.length);
@@ -108,16 +118,18 @@ export default function ProjectorView({ session, items, onClose }) {
           >
             {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
           </button>
-          <button
-            onClick={() => {
-              if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-              onClose();
-            }}
-            className="ml-1 inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-medium rounded-lg cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-            Đóng
-          </button>
+          {!hideCloseButton && onClose && (
+            <button
+              onClick={() => {
+                if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+                onClose();
+              }}
+              className="ml-1 inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-medium rounded-lg cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+              Đóng
+            </button>
+          )}
         </div>
       </div>
 
