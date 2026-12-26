@@ -20,6 +20,9 @@ import {
   Filter,
   ArrowUpDown,
   ChevronDown,
+  Shield,
+  LogOut,
+  UserCog,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -28,7 +31,7 @@ import {
   createOrUpdateSession,
   deleteSession,
   deleteSubmission,
-  getAdminPin,
+  authenticateAccount,
 } from '../services/storageService';
 import {
   exportSubmissionsToWord,
@@ -40,16 +43,40 @@ import {
 import ProjectorView from './ProjectorView';
 import SessionFormModal from './SessionFormModal';
 import SettingsModal from './SettingsModal';
+import TeacherManagerModal from './TeacherManagerModal';
 
-const ADMIN_AUTH_KEY = 'tln_admin_authed';
+const AUTH_USER_KEY = 'tln_auth_user';
 
-export default function AdminView({ onOpenStudentLink }) {
-  const [authed, setAuthed] = useState(() => sessionStorage.getItem(ADMIN_AUTH_KEY) === '1');
-  const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState('');
+export default function AdminView({
+  selectedSessionId: propSelectedSessionId,
+  onSelectSession,
+  onOpenStudentLink,
+}) {
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem(AUTH_USER_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    return null;
+  });
 
-  const [sessions, setSessions] = useState([]);
-  const [selectedSessionId, setSelectedSessionId] = useState('');
+  const [loginUsername, setLoginUsername] = useState('admin');
+  const [loginSecret, setLoginSecret] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [loggingIn, setLoggingIn] = useState(false);
+
+  const [allSessions, setAllSessions] = useState([]);
+  const [internalSessionId, setInternalSessionId] = useState(propSelectedSessionId || '');
+  const selectedSessionId =
+    propSelectedSessionId !== undefined ? propSelectedSessionId : internalSessionId;
+
+  const setSelectedSessionId = (nextId) => {
+    setInternalSessionId(nextId);
+    onSelectSession?.(nextId);
+  };
+
   const [submissions, setSubmissions] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
 
@@ -57,28 +84,46 @@ export default function AdminView({ onOpenStudentLink }) {
   const [copiedLink, setCopiedLink] = useState(false);
   const [sessionModalData, setSessionModalData] = useState(null); // null | { mode: 'create' | 'edit', session }
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showTeacherManager, setShowTeacherManager] = useState(false);
   const [projectorItems, setProjectorItems] = useState(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [groupFilter, setGroupFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState('time_desc');
   const [showWordMenu, setShowWordMenu] = useState(false);
 
+  const isAdmin = currentUser?.role === 'admin';
+
+  // Lọc phiên theo quyền: Admin thấy tất cả, Giảng viên chỉ thấy phiên do mình tạo
+  const sessions = currentUser
+    ? isAdmin
+      ? allSessions
+      : allSessions.filter((s) => s.ownerId === currentUser.username)
+    : [];
+
   // Lắng nghe danh sách phiên
   useEffect(() => {
-    if (!authed) return;
+    if (!currentUser) return;
     const unsub = subscribeSessions((list) => {
-      setSessions(list);
-      setSelectedSessionId((prev) => {
-        if (prev && list.some((s) => s.id === prev)) return prev;
-        return list[0]?.id || '';
-      });
+      setAllSessions(list);
     });
     return unsub;
-  }, [authed, reloadKey]);
+  }, [currentUser, reloadKey]);
+
+  // Tự động chọn phiên hợp lệ đầu tiên & đồng bộ lên App.jsx
+  useEffect(() => {
+    if (!currentUser) return;
+    if (sessions.length === 0) {
+      if (selectedSessionId) setSelectedSessionId('');
+      return;
+    }
+    if (!selectedSessionId || !sessions.some((s) => s.id === selectedSessionId)) {
+      setSelectedSessionId(sessions[0].id);
+    }
+  }, [currentUser, allSessions, selectedSessionId]);
 
   // Lắng nghe bài nộp của phiên đang chọn
   useEffect(() => {
-    if (!authed || !selectedSessionId) {
+    if (!currentUser || !selectedSessionId) {
       setSubmissions([]);
       return;
     }
@@ -88,7 +133,7 @@ export default function AdminView({ onOpenStudentLink }) {
       setSubmissions(items);
     });
     return unsub;
-  }, [authed, selectedSessionId, reloadKey]);
+  }, [currentUser, selectedSessionId, reloadKey]);
 
   const currentSession = sessions.find((s) => s.id === selectedSessionId) || null;
 
@@ -96,15 +141,27 @@ export default function AdminView({ onOpenStudentLink }) {
     ? `${window.location.origin}${window.location.pathname}?session=${currentSession.id}`
     : '';
 
-  const handlePinSubmit = (e) => {
+  const handleLoginSubmit = async (e) => {
     e.preventDefault();
-    if (pinInput.trim() === getAdminPin()) {
-      sessionStorage.setItem(ADMIN_AUTH_KEY, '1');
-      setAuthed(true);
-      setPinError('');
-    } else {
-      setPinError('Mã PIN không đúng. Vui lòng thử lại.');
+    setLoginError('');
+    setLoggingIn(true);
+    try {
+      const user = await authenticateAccount(loginUsername, loginSecret);
+      sessionStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
+      setCurrentUser(user);
+      setLoginSecret('');
+    } catch (err) {
+      setLoginError(err.message || 'Đăng nhập thất bại.');
+    } finally {
+      setLoggingIn(false);
     }
+  };
+
+  const handleLogout = () => {
+    sessionStorage.removeItem(AUTH_USER_KEY);
+    setCurrentUser(null);
+    setAllSessions([]);
+    setSubmissions([]);
   };
 
   const enrichedSubmissions = enrichSubmissionsWithDuplicatePrefix(submissions);
@@ -215,34 +272,55 @@ export default function AdminView({ onOpenStudentLink }) {
     window.print();
   };
 
-  // Màn hình khóa PIN Admin
-  if (!authed) {
+  // Màn hình đăng nhập Giảng viên / Admin
+  if (!currentUser) {
     return (
-      <div className="max-w-sm mx-auto px-4 py-14">
+      <div className="max-w-sm mx-auto px-4 py-12">
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
           <div className="w-12 h-12 rounded-xl bg-slate-900 text-white flex items-center justify-center mb-4">
             <KeyRound className="w-6 h-6" />
           </div>
-          <h2 className="text-xl font-bold text-slate-900 mb-1">Đăng nhập Giảng viên</h2>
+          <h2 className="text-xl font-bold text-slate-900 mb-1">
+            Đăng nhập Giảng viên / Admin
+          </h2>
           <p className="text-sm text-slate-500 mb-5">
-            Nhập mã PIN quản trị để quản lý phiên thảo luận và trình chiếu. (Mặc định: <code>1234</code>)
+            Nhập tài khoản Giảng viên do Admin cấp, hoặc dùng tài khoản <code>admin</code> với mã PIN quản trị.
           </p>
-          <form onSubmit={handlePinSubmit} className="space-y-4">
-            <input
-              type="password"
-              inputMode="numeric"
-              value={pinInput}
-              onChange={(e) => setPinInput(e.target.value)}
-              placeholder="Nhập mã PIN..."
-              className="w-full px-4 py-3 text-center text-lg tracking-widest rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none"
-              autoFocus
-            />
-            {pinError && <p className="text-xs text-rose-600 font-medium">{pinError}</p>}
+          <form onSubmit={handleLoginSubmit} className="space-y-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Tên đăng nhập
+              </label>
+              <input
+                type="text"
+                value={loginUsername}
+                onChange={(e) => setLoginUsername(e.target.value)}
+                placeholder="admin hoặc mã giảng viên (VD: gv01)"
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none"
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Mật khẩu / Mã PIN
+              </label>
+              <input
+                type="password"
+                value={loginSecret}
+                onChange={(e) => setLoginSecret(e.target.value)}
+                placeholder="Nhập mật khẩu hoặc mã PIN..."
+                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-300 focus:ring-2 focus:ring-blue-500 outline-none"
+                autoFocus
+                required
+              />
+            </div>
+            {loginError && <p className="text-xs text-rose-600 font-medium">{loginError}</p>}
             <button
               type="submit"
-              className="w-full py-3 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl transition cursor-pointer"
+              disabled={loggingIn}
+              className="w-full py-3 bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 text-white font-semibold rounded-xl transition cursor-pointer"
             >
-              Mở màn hình Admin
+              {loggingIn ? 'Đang kiểm tra...' : 'Đăng nhập'}
             </button>
           </form>
         </div>
@@ -253,6 +331,42 @@ export default function AdminView({ onOpenStudentLink }) {
   return (
     <>
       <div className="no-print max-w-6xl mx-auto px-3 sm:px-6 py-5 space-y-5">
+        {/* Thanh thông tin tài khoản đang đăng nhập */}
+        <div className="bg-slate-900 text-white rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs sm:text-sm">
+            <Shield className="w-4 h-4 text-blue-400 shrink-0" />
+            <span>
+              Đang đăng nhập: <strong>{currentUser.fullName}</strong>{' '}
+              <span className="text-slate-400 font-mono text-xs">({currentUser.username})</span>
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                isAdmin ? 'bg-amber-500/20 text-amber-300' : 'bg-blue-500/20 text-blue-300'
+              }`}
+            >
+              {isAdmin ? 'Quản trị viên' : 'Giảng viên'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {isAdmin && (
+              <button
+                onClick={() => setShowTeacherManager(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg transition cursor-pointer"
+              >
+                <UserCog className="w-3.5 h-3.5" />
+                Quản lý Giảng viên
+              </button>
+            )}
+            <button
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg transition cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Đăng xuất
+            </button>
+          </div>
+        </div>
+
         {/* Thanh quản lý phiên */}
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -266,6 +380,7 @@ export default function AdminView({ onOpenStudentLink }) {
                 {sessions.map((s) => (
                   <option key={s.id} value={s.id}>
                     [{s.id}] {s.title}
+                    {isAdmin && s.ownerName ? ` — (${s.ownerName})` : ''}
                   </option>
                 ))}
               </select>
@@ -330,13 +445,15 @@ export default function AdminView({ onOpenStudentLink }) {
                 </>
               )}
 
-              <button
-                onClick={() => setShowSettingsModal(true)}
-                title="Cài đặt PIN & Firebase"
-                className="p-2 text-slate-600 hover:bg-slate-100 rounded-xl border border-slate-200 cursor-pointer"
-              >
-                <Settings className="w-4 h-4" />
-              </button>
+              {isAdmin && (
+                <button
+                  onClick={() => setShowSettingsModal(true)}
+                  title="Cài đặt PIN & Firebase"
+                  className="p-2 text-slate-600 hover:bg-slate-100 rounded-xl border border-slate-200 cursor-pointer"
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -687,11 +804,20 @@ export default function AdminView({ onOpenStudentLink }) {
         <SessionFormModal
           initialSession={sessionModalData.session}
           onSave={async (data) => {
-            const saved = await createOrUpdateSession(data);
+            const saved = await createOrUpdateSession({
+              ...data,
+              ownerId: data.ownerId || currentUser.username,
+              ownerName: data.ownerName || currentUser.fullName,
+            });
             setSelectedSessionId(saved.id);
           }}
           onClose={() => setSessionModalData(null)}
         />
+      )}
+
+      {/* Modal quản trị tài khoản Giảng viên (chỉ Admin) */}
+      {showTeacherManager && isAdmin && (
+        <TeacherManagerModal onClose={() => setShowTeacherManager(false)} />
       )}
 
       {/* Modal cài đặt PIN & Firebase */}

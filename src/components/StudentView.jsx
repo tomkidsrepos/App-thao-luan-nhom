@@ -46,6 +46,15 @@ export default function StudentView({ initialSessionId, onChangeSession }) {
   const [submitMessage, setSubmitMessage] = useState(null);
   const textareaRef = useRef(null);
 
+  // Đồng bộ khi chuyển từ tab Giảng viên sang tab Nhóm làm bài
+  useEffect(() => {
+    const nextId = initialSessionId || '';
+    if (nextId !== activeSessionId) {
+      setActiveSessionId(nextId);
+      setSessionCodeInput(nextId);
+    }
+  }, [initialSessionId]);
+
   // Tải nháp từ localStorage khi vào phiên
   useEffect(() => {
     if (!activeSessionId) return;

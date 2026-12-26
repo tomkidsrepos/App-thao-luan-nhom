@@ -95,6 +95,8 @@ export default function App() {
           />
         ) : (
           <AdminView
+            selectedSessionId={sessionId}
+            onSelectSession={(code) => setSessionId(code)}
             onOpenStudentLink={(code) => {
               setSessionId(code);
               setMode('student');

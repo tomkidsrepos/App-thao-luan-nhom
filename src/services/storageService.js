@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   setDoc,
   deleteDoc,
   onSnapshot,
@@ -12,6 +13,7 @@ import { getFirestoreDb, isFirebaseConfigured } from './firebase';
 
 const LOCAL_SESSIONS_KEY = 'tln_demo_sessions';
 const LOCAL_SUBMISSIONS_PREFIX = 'tln_demo_submissions_';
+const LOCAL_TEACHERS_KEY = 'tln_demo_teachers';
 const CLIENT_ID_KEY = 'tln_client_id';
 const ADMIN_PIN_KEY = 'tln_admin_pin';
 const CHANNEL_NAME = 'tln_realtime_sync';
@@ -89,6 +91,20 @@ function readLocalSubmissions(sessionId) {
 function writeLocalSubmissions(sessionId, submissions) {
   localStorage.setItem(LOCAL_SUBMISSIONS_PREFIX + sessionId, JSON.stringify(submissions));
   channel?.postMessage({ type: 'submissions_updated', sessionId });
+}
+
+function readLocalTeachers() {
+  try {
+    const raw = localStorage.getItem(LOCAL_TEACHERS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalTeachers(teachers) {
+  localStorage.setItem(LOCAL_TEACHERS_KEY, JSON.stringify(teachers));
+  channel?.postMessage({ type: 'teachers_updated' });
 }
 
 // ---------- Public API (Auto-switches Firebase / Local) ----------
@@ -183,6 +199,8 @@ export async function createOrUpdateSession(sessionData) {
     allowCustomGroup: sessionData.allowCustomGroup !== false,
     presetTasks: Array.isArray(sessionData.presetTasks) ? sessionData.presetTasks : [],
     allowCustomTask: sessionData.allowCustomTask !== false,
+    ownerId: sessionData.ownerId || 'admin',
+    ownerName: sessionData.ownerName || 'Quản trị viên',
     createdAt: sessionData.createdAt || Date.now(),
     updatedAt: Date.now(),
   };
@@ -308,4 +326,129 @@ export async function deleteSubmission(sessionId, submissionId) {
   }
   const items = readLocalSubmissions(id).filter((item) => item.id !== submissionId);
   writeLocalSubmissions(id, items);
+}
+
+// ---------- Teacher Account Management & Auth ----------
+
+export function subscribeTeachers(callback) {
+  if (isFirebaseConfigured()) {
+    const db = getFirestoreDb();
+    const q = query(collection(db, 'teachers'), orderBy('createdAt', 'desc'));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const list = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        callback(list, null);
+      },
+      (err) => {
+        console.error('Firestore subscribeTeachers error:', err);
+        callback([], err);
+      }
+    );
+  }
+
+  const emit = () => {
+    const list = readLocalTeachers().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    callback(list, null);
+  };
+  emit();
+
+  const onChannel = (e) => {
+    if (e.data?.type === 'teachers_updated') emit();
+  };
+  const onStorage = (e) => {
+    if (e.key === LOCAL_TEACHERS_KEY) emit();
+  };
+  channel?.addEventListener('message', onChannel);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    channel?.removeEventListener('message', onChannel);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+export async function createOrUpdateTeacher(teacherData) {
+  const username = teacherData.username
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]/g, '');
+  if (!username || username === 'admin') {
+    throw new Error('Tên đăng nhập không hợp lệ hoặc trùng với tài khoản admin.');
+  }
+
+  const payload = {
+    id: username,
+    username,
+    fullName: teacherData.fullName.trim() || username,
+    password: teacherData.password.trim(),
+    active: teacherData.active !== false,
+    createdAt: teacherData.createdAt || Date.now(),
+    updatedAt: Date.now(),
+  };
+
+  if (isFirebaseConfigured()) {
+    const db = getFirestoreDb();
+    await setDoc(doc(db, 'teachers', username), payload, { merge: true });
+    return payload;
+  }
+
+  const list = readLocalTeachers();
+  const idx = list.findIndex((t) => t.username === username);
+  if (idx >= 0) {
+    list[idx] = { ...list[idx], ...payload };
+  } else {
+    list.unshift(payload);
+  }
+  writeLocalTeachers(list);
+  return payload;
+}
+
+export async function deleteTeacher(username) {
+  const id = username.trim().toLowerCase();
+  if (isFirebaseConfigured()) {
+    const db = getFirestoreDb();
+    await deleteDoc(doc(db, 'teachers', id));
+    return;
+  }
+  const list = readLocalTeachers().filter((t) => t.username !== id);
+  writeLocalTeachers(list);
+}
+
+export async function authenticateAccount(usernameInput, passwordInput) {
+  const username = (usernameInput || 'admin').trim().toLowerCase();
+  const secret = (passwordInput || '').trim();
+
+  if (username === 'admin') {
+    if (secret === getAdminPin()) {
+      return { role: 'admin', username: 'admin', fullName: 'Quản trị viên (Admin)' };
+    }
+    throw new Error('Mã PIN Admin không đúng.');
+  }
+
+  let teacher = null;
+  if (isFirebaseConfigured()) {
+    const db = getFirestoreDb();
+    const snap = await getDoc(doc(db, 'teachers', username));
+    if (snap.exists()) {
+      teacher = { id: snap.id, ...snap.data() };
+    }
+  } else {
+    teacher = readLocalTeachers().find((t) => t.username === username) || null;
+  }
+
+  if (!teacher) {
+    throw new Error(`Không tìm thấy tài khoản giảng viên "${username}".`);
+  }
+  if (teacher.active === false) {
+    throw new Error('Tài khoản giảng viên này đang bị khóa bởi Admin.');
+  }
+  if (teacher.password !== secret) {
+    throw new Error('Mật khẩu giảng viên không đúng.');
+  }
+
+  return {
+    role: 'teacher',
+    username: teacher.username,
+    fullName: teacher.fullName || teacher.username,
+  };
 }
